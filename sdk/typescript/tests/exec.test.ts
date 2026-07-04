@@ -179,23 +179,23 @@ describe("CodexExec", () => {
     });
   });
 
-  it("prepends package PATH entries without duplicating them", async () => {
-    const { prependPathDirs } = await import("../src/exec");
+  it("appends package PATH entries without duplicating them", async () => {
+    const { appendPathDirs } = await import("../src/exec");
     const pathDir = path.join(tmpdir(), "codex-path");
     const env = { PATH: `/usr/bin${path.delimiter}${pathDir}` };
 
-    prependPathDirs(env, [pathDir]);
+    appendPathDirs(env, [pathDir]);
 
-    expect(env).toEqual({ PATH: `${pathDir}${path.delimiter}/usr/bin` });
+    expect(env).toEqual({ PATH: `/usr/bin${path.delimiter}${pathDir}` });
   });
 
-  it("preserves the Windows Path key when prepending package PATH entries", async () => {
-    const { prependPathDirs } = await import("../src/exec");
+  it("preserves the Windows Path key when appending package PATH entries", async () => {
+    const { appendPathDirs } = await import("../src/exec");
     const pathDir = path.join(tmpdir(), "codex-path");
     const env = { PATH: "/usr/bin", Path: `C\\Windows${path.delimiter}${pathDir}` };
 
-    prependPathDirs(env, [pathDir], "win32");
+    appendPathDirs(env, [pathDir], "win32");
 
-    expect(env).toEqual({ Path: `${pathDir}${path.delimiter}C\\Windows` });
+    expect(env).toEqual({ Path: `C\\Windows${path.delimiter}${pathDir}` });
   });
 });

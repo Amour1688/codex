@@ -20,9 +20,9 @@ use crate::session::turn_context::TurnContext;
 use crate::shell::Shell;
 use crate::state::TaskKind;
 use crate::tools::format_exec_output_str;
-use crate::tools::runtimes::RuntimePathPrepends;
+use crate::tools::runtimes::RuntimePathEntries;
 #[cfg(unix)]
-use crate::tools::runtimes::apply_package_path_prepend;
+use crate::tools::runtimes::apply_package_path_append;
 use crate::tools::runtimes::maybe_wrap_shell_lc_with_snapshot;
 use crate::tools::runtimes::strip_managed_proxy_env;
 use crate::turn_timing::now_unix_timestamp_ms;
@@ -384,13 +384,13 @@ fn prepare_user_shell_exec_command(
 ) -> Vec<String> {
     #[cfg(unix)]
     {
-        prepare_user_shell_exec_command_with_path_prepend(
+        prepare_user_shell_exec_command_with_path_update(
             display_command,
             shell,
             shell_snapshot,
             shell_environment_set,
             exec_env_map,
-            apply_package_path_prepend,
+            apply_package_path_append,
         )
     }
 
@@ -402,10 +402,10 @@ fn prepare_user_shell_exec_command(
             shell_snapshot,
             shell_environment_set,
             exec_env_map,
-            // On non-Unix targets, arg0 has already prepended the package path
+            // On non-Unix targets, arg0 has already appended the package path
             // to the process PATH before create_env() builds exec_env_map.
-            // RuntimePathPrepends is only needed for Unix shell snapshot replay.
-            &RuntimePathPrepends::default(),
+            // RuntimePathEntries is only needed for Unix shell snapshot replay.
+            &RuntimePathEntries::default(),
         )
     }
 }
@@ -416,24 +416,24 @@ fn prepare_user_shell_exec_command(
 /// wrapped with a shell snapshot and records only the runtime-owned entries so
 /// snapshot wrapping can reapply them after restoring the user's snapshot PATH.
 #[cfg(unix)]
-fn prepare_user_shell_exec_command_with_path_prepend(
+fn prepare_user_shell_exec_command_with_path_update(
     display_command: &[String],
     shell: &Shell,
     shell_snapshot: Option<&AbsolutePathBuf>,
     shell_environment_set: &HashMap<String, String>,
     exec_env_map: &mut HashMap<String, String>,
-    prepend_runtime_path: impl FnOnce(&mut HashMap<String, String>, &mut RuntimePathPrepends),
+    update_runtime_path: impl FnOnce(&mut HashMap<String, String>, &mut RuntimePathEntries),
 ) -> Vec<String> {
     let explicit_env_overrides = shell_environment_set.clone();
-    let mut runtime_path_prepends = RuntimePathPrepends::default();
-    prepend_runtime_path(exec_env_map, &mut runtime_path_prepends);
+    let mut runtime_path_entries = RuntimePathEntries::default();
+    update_runtime_path(exec_env_map, &mut runtime_path_entries);
     maybe_wrap_shell_lc_with_snapshot(
         display_command,
         shell,
         shell_snapshot,
         &explicit_env_overrides,
         exec_env_map,
-        &runtime_path_prepends,
+        &runtime_path_entries,
     )
 }
 

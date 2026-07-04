@@ -167,7 +167,8 @@ fn prepare_path_env_var_with_aliases(
     existing_path: Option<OsString>,
     prepare_aliases: impl FnOnce(Option<OsString>) -> std::io::Result<(Arg0PathEntryGuard, OsString)>,
 ) -> (Option<Arg0PathEntryGuard>, Option<OsString>) {
-    let package_path = path_env_with_package_path_dir(install_context, existing_path.clone());
+    let package_path =
+        path_env_with_appended_package_path_dir(install_context, existing_path.clone());
     let path_for_aliases = package_path.clone().or(existing_path);
 
     match prepare_aliases(path_for_aliases) {
@@ -436,7 +437,7 @@ fn prepare_path_entry_for_codex_aliases(
     ))
 }
 
-fn path_env_with_package_path_dir(
+fn path_env_with_appended_package_path_dir(
     install_context: &InstallContext,
     existing_path: Option<OsString>,
 ) -> Option<OsString> {
@@ -444,7 +445,10 @@ fn path_env_with_package_path_dir(
         .package_layout
         .as_ref()
         .and_then(|package_layout| package_layout.path_dir.as_ref())?;
-    Some(path_env_with_entry(path_dir.as_path(), existing_path))
+    Some(path_env_with_appended_entry(
+        path_dir.as_path(),
+        existing_path,
+    ))
 }
 
 fn path_env_with_entry(path_entry: &Path, existing_path: Option<OsString>) -> OsString {
@@ -464,6 +468,35 @@ fn path_env_with_entry(path_entry: &Path, existing_path: Option<OsString>) -> Os
         path_env_var.push(PATH_SEPARATOR);
         path_env_var.push(existing_path);
     }
+    path_env_var
+}
+
+fn path_env_with_appended_entry(path_entry: &Path, existing_path: Option<OsString>) -> OsString {
+    #[cfg(unix)]
+    const PATH_SEPARATOR: &str = ":";
+
+    #[cfg(windows)]
+    const PATH_SEPARATOR: &str = ";";
+
+    let capacity = path_entry.as_os_str().len()
+        + existing_path
+            .as_ref()
+            .map_or(0, |existing_path| 1 + existing_path.len());
+    let mut path_env_var = OsString::with_capacity(capacity);
+    if let Some(existing_path) = existing_path {
+        for entry in std::env::split_paths(&existing_path)
+            .filter(|entry| !entry.as_os_str().is_empty() && entry != path_entry)
+        {
+            if !path_env_var.is_empty() {
+                path_env_var.push(PATH_SEPARATOR);
+            }
+            path_env_var.push(entry);
+        }
+    }
+    if !path_env_var.is_empty() {
+        path_env_var.push(PATH_SEPARATOR);
+    }
+    path_env_var.push(path_entry);
     path_env_var
 }
 
@@ -605,10 +638,10 @@ mod tests {
     }
 
     #[test]
-    fn path_env_can_prepend_package_path_before_arg0_alias_dir() -> anyhow::Result<()> {
+    fn path_env_keeps_arg0_alias_before_user_path_before_package_path() -> anyhow::Result<()> {
         let fixture = package_path_test_fixture()?;
 
-        let package_path = super::path_env_with_package_path_dir(
+        let package_path = super::path_env_with_appended_package_path_dir(
             &fixture.install_context,
             Some(fixture.existing_dir.as_os_str().to_owned()),
         )
@@ -619,8 +652,32 @@ mod tests {
             std::env::split_paths(&updated_path).collect::<Vec<_>>(),
             vec![
                 fixture.arg0_dir,
-                fixture.path_dir.as_path().to_path_buf(),
-                fixture.existing_dir
+                fixture.existing_dir,
+                fixture.path_dir.as_path().to_path_buf()
+            ],
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn path_env_appended_package_path_deduplicates_existing_entry() -> anyhow::Result<()> {
+        let fixture = package_path_test_fixture()?;
+        let existing_path = std::env::join_paths([
+            fixture.path_dir.as_path().to_path_buf(),
+            fixture.existing_dir.clone(),
+        ])?;
+
+        let updated_path = super::path_env_with_appended_package_path_dir(
+            &fixture.install_context,
+            Some(existing_path),
+        )
+        .expect("package path dir should update PATH");
+
+        assert_eq!(
+            std::env::split_paths(&updated_path).collect::<Vec<_>>(),
+            vec![
+                fixture.existing_dir,
+                fixture.path_dir.as_path().to_path_buf()
             ],
         );
         Ok(())
@@ -640,8 +697,8 @@ mod tests {
                     )
                     .collect::<Vec<_>>(),
                     vec![
-                        fixture.path_dir.as_path().to_path_buf(),
-                        fixture.existing_dir.clone()
+                        fixture.existing_dir.clone(),
+                        fixture.path_dir.as_path().to_path_buf()
                     ],
                 );
                 Err(std::io::Error::other("alias setup failed"))
@@ -654,8 +711,8 @@ mod tests {
         assert_eq!(
             std::env::split_paths(&updated_path_env_var).collect::<Vec<_>>(),
             vec![
-                fixture.path_dir.as_path().to_path_buf(),
-                fixture.existing_dir
+                fixture.existing_dir,
+                fixture.path_dir.as_path().to_path_buf()
             ],
         );
         Ok(())

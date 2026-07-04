@@ -115,22 +115,59 @@ fn prepend_path_entry(env: &mut HashMap<String, String>, path_entry: &str) -> Op
     }
 }
 
+/// Appends `path_entry` to `PATH`, removing duplicate and empty existing
+/// entries.
+///
+/// Returns the updated `PATH` value when `env` was changed. Returns `None` when
+/// `path_entry` is empty, leaving `env` untouched so an empty entry does not add
+/// the current working directory to command lookup.
+#[cfg(unix)]
+fn append_path_entry(env: &mut HashMap<String, String>, path_entry: &str) -> Option<String> {
+    if path_entry.is_empty() {
+        None
+    } else {
+        let updated_path = match env.get("PATH") {
+            Some(path) if !path.is_empty() => path
+                .split(':')
+                .filter(|entry| !entry.is_empty() && *entry != path_entry)
+                .chain(std::iter::once(path_entry))
+                .collect::<Vec<_>>()
+                .join(":"),
+            _ => path_entry.to_string(),
+        };
+        env.insert("PATH".to_string(), updated_path.clone());
+        Some(updated_path)
+    }
+}
+
 /// PATH entries owned by Codex runtime setup.
 ///
 /// These are applied to the live exec environment immediately and replayed after
 /// restoring a shell snapshot, unless the user explicitly overrides `PATH`.
 #[derive(Debug, Default, Eq, PartialEq)]
-pub(crate) struct RuntimePathPrepends {
-    entries: Vec<String>,
+pub(crate) struct RuntimePathEntries {
+    prepend_entries: Vec<String>,
+    append_entries: Vec<String>,
 }
 
-impl RuntimePathPrepends {
+impl RuntimePathEntries {
     #[cfg(unix)]
     pub(crate) fn prepend(&mut self, env: &mut HashMap<String, String>, path_entry: &Path) {
         let path_entry = path_entry.to_string_lossy().to_string();
         if prepend_path_entry(env, &path_entry).is_some() {
-            self.entries.retain(|entry| entry != &path_entry);
-            self.entries.push(path_entry);
+            self.prepend_entries.retain(|entry| entry != &path_entry);
+            self.append_entries.retain(|entry| entry != &path_entry);
+            self.prepend_entries.push(path_entry);
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn append(&mut self, env: &mut HashMap<String, String>, path_entry: &Path) {
+        let path_entry = path_entry.to_string_lossy().to_string();
+        if append_path_entry(env, &path_entry).is_some() {
+            self.prepend_entries.retain(|entry| entry != &path_entry);
+            self.append_entries.retain(|entry| entry != &path_entry);
+            self.append_entries.push(path_entry);
         }
     }
 
@@ -142,7 +179,8 @@ impl RuntimePathPrepends {
             return String::new();
         }
 
-        self.entries
+        self
+            .prepend_entries
             .iter()
             .filter(|entry| !entry.is_empty())
             .map(|entry| {
@@ -151,15 +189,26 @@ impl RuntimePathPrepends {
                     "if [ -n \"${{PATH:-}}\" ]; then export PATH='{entry}':\"$PATH\"; else export PATH='{entry}'; fi"
                 )
             })
+            .chain(
+                self.append_entries
+                    .iter()
+                    .filter(|entry| !entry.is_empty())
+                    .map(|entry| {
+                        let entry = shell_single_quote(entry);
+                        format!(
+                            "if [ -n \"${{PATH:-}}\" ]; then export PATH=\"$PATH\":'{entry}'; else export PATH='{entry}'; fi"
+                        )
+                    }),
+            )
             .collect::<Vec<_>>()
             .join("\n")
     }
 }
 
 #[cfg(unix)]
-pub(crate) fn apply_package_path_prepend(
+pub(crate) fn apply_package_path_append(
     env: &mut HashMap<String, String>,
-    runtime_path_prepends: &mut RuntimePathPrepends,
+    runtime_path_entries: &mut RuntimePathEntries,
 ) {
     let Some(path_dir) = InstallContext::current()
         .package_layout
@@ -169,7 +218,7 @@ pub(crate) fn apply_package_path_prepend(
         return;
     };
 
-    runtime_path_prepends.prepend(env, path_dir.as_path());
+    runtime_path_entries.append(env, path_dir.as_path());
 }
 
 #[cfg(unix)]
@@ -186,13 +235,13 @@ pub(crate) fn prepend_zsh_fork_bin_to_path(
 #[cfg(unix)]
 pub(crate) fn apply_zsh_fork_path_prepend(
     env: &mut HashMap<String, String>,
-    runtime_path_prepends: &mut RuntimePathPrepends,
+    runtime_path_entries: &mut RuntimePathEntries,
     shell_zsh_path: &Path,
 ) {
     let Some(zsh_bin_dir) = shell_zsh_path.parent() else {
         return;
     };
-    runtime_path_prepends.prepend(env, zsh_bin_dir);
+    runtime_path_entries.prepend(env, zsh_bin_dir);
 }
 
 pub(crate) fn disable_powershell_profile_for_elevated_windows_sandbox(
@@ -244,7 +293,7 @@ pub(crate) fn disable_powershell_profile_for_elevated_windows_sandbox(
 /// runtime-only vars like `CODEX_THREAD_ID` without pretending they came from
 /// the explicit override policy.
 ///
-/// `runtime_path_prepends` contains Codex-owned PATH entries already applied to
+/// `runtime_path_entries` contains Codex-owned PATH entries already applied to
 /// the live `env`; snapshot wrapping replays them after restoring the snapshot
 /// PATH unless the user explicitly overrides `PATH`.
 pub(crate) fn maybe_wrap_shell_lc_with_snapshot(
@@ -253,7 +302,7 @@ pub(crate) fn maybe_wrap_shell_lc_with_snapshot(
     shell_snapshot: Option<&AbsolutePathBuf>,
     explicit_env_overrides: &HashMap<String, String>,
     env: &HashMap<String, String>,
-    runtime_path_prepends: &RuntimePathPrepends,
+    runtime_path_entries: &RuntimePathEntries,
 ) -> Vec<String> {
     if cfg!(windows) {
         return command.to_vec();
@@ -291,14 +340,11 @@ pub(crate) fn maybe_wrap_shell_lc_with_snapshot(
     }
     let (override_captures, override_exports) = build_override_exports(&override_env);
     let (proxy_captures, proxy_exports) = build_proxy_env_exports();
-    let runtime_path_prepend_exports =
-        runtime_path_prepends.shell_exports_after_snapshot(explicit_env_overrides);
+    let runtime_path_exports =
+        runtime_path_entries.shell_exports_after_snapshot(explicit_env_overrides);
     let override_captures = join_shell_blocks([override_captures, proxy_captures]);
-    let override_exports = join_shell_blocks([
-        override_exports,
-        proxy_exports,
-        runtime_path_prepend_exports,
-    ]);
+    let override_exports =
+        join_shell_blocks([override_exports, proxy_exports, runtime_path_exports]);
     let rewritten_script = if override_exports.is_empty() {
         format!(
             "if . '{snapshot_path}' >/dev/null 2>&1; then :; fi\n\nexec '{original_shell}' -c '{original_script}'{trailing_args}"

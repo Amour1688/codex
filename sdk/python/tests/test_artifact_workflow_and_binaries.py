@@ -843,15 +843,15 @@ def test_default_runtime_is_resolved_from_installed_runtime_package(
     assert client_module.resolve_codex_bin(config, ops) == fake_binary
 
 
-def test_runtime_path_dir_is_prepended_without_duplicates(tmp_path: Path) -> None:
+def test_runtime_path_dir_is_appended_without_duplicates(tmp_path: Path) -> None:
     from openai_codex import client as client_module
 
     path_dir = tmp_path / "codex-path"
     env = {"PATH": os.pathsep.join(["/usr/bin", str(path_dir), "/bin"])}
 
-    client_module._prepend_path_dirs(env, (path_dir,))
+    client_module._append_path_dirs(env, (path_dir,))
 
-    assert env["PATH"] == os.pathsep.join([str(path_dir), "/usr/bin", "/bin"])
+    assert env["PATH"] == os.pathsep.join(["/usr/bin", "/bin", str(path_dir)])
 
 
 def test_runtime_path_dir_preserves_windows_path_key(
@@ -867,9 +867,9 @@ def test_runtime_path_dir_preserves_windows_path_key(
         "Path": os.pathsep.join(["C\\Windows", str(path_dir)]),
     }
 
-    client_module._prepend_path_dirs(env, (path_dir,))
+    client_module._append_path_dirs(env, (path_dir,))
 
-    assert env == {"Path": os.pathsep.join([str(path_dir), "C\\Windows"])}
+    assert env == {"Path": os.pathsep.join(["C\\Windows", str(path_dir)])}
 
 
 def test_explicit_codex_bin_override_takes_priority(tmp_path: Path) -> None:

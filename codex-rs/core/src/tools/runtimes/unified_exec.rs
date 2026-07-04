@@ -18,7 +18,7 @@ use crate::shell::ShellType;
 use crate::tools::flat_tool_name;
 use crate::tools::network_approval::NetworkApprovalMode;
 use crate::tools::network_approval::NetworkApprovalSpec;
-use crate::tools::runtimes::RuntimePathPrepends;
+use crate::tools::runtimes::RuntimePathEntries;
 #[cfg(unix)]
 use crate::tools::runtimes::apply_zsh_fork_path_prepend;
 use crate::tools::runtimes::disable_powershell_profile_for_elevated_windows_sandbox;
@@ -337,25 +337,25 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecProcess> for UnifiedExecRunt
         }
         let explicit_env_overrides = req.explicit_env_overrides.clone();
         #[cfg(unix)]
-        let runtime_path_prepends = {
-            let mut runtime_path_prepends = RuntimePathPrepends::default();
+        let runtime_path_entries = {
+            let mut runtime_path_entries = RuntimePathEntries::default();
             if !environment_is_remote {
-                crate::tools::runtimes::apply_package_path_prepend(
+                crate::tools::runtimes::apply_package_path_append(
                     &mut env,
-                    &mut runtime_path_prepends,
+                    &mut runtime_path_entries,
                 );
             }
             if let UnifiedExecShellMode::ZshFork(zsh_fork_config) = &self.shell_mode {
                 apply_zsh_fork_path_prepend(
                     &mut env,
-                    &mut runtime_path_prepends,
+                    &mut runtime_path_entries,
                     zsh_fork_config.shell_zsh_path.as_path(),
                 );
             }
-            runtime_path_prepends
+            runtime_path_entries
         };
         #[cfg(not(unix))]
-        let runtime_path_prepends = RuntimePathPrepends::default();
+        let runtime_path_entries = RuntimePathEntries::default();
         let command = if environment_is_remote {
             base_command.to_vec()
         } else {
@@ -365,7 +365,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecProcess> for UnifiedExecRunt
                 shell_snapshot_location.as_ref(),
                 &explicit_env_overrides,
                 &env,
-                &runtime_path_prepends,
+                &runtime_path_entries,
             )
         };
         let command = disable_powershell_profile_for_elevated_windows_sandbox(

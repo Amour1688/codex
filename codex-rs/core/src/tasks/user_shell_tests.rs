@@ -21,7 +21,7 @@ fn shell_with_snapshot(
 }
 
 #[test]
-fn user_shell_snapshot_preserves_package_path_prepend() {
+fn user_shell_snapshot_preserves_package_path_append() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let snapshot_path = dir.path().join("snapshot.sh");
     std::fs::write(
@@ -38,14 +38,14 @@ fn user_shell_snapshot_preserves_package_path_prepend() {
     ];
     let package_path_dir = dir.path().join("codex-path");
     let mut env = HashMap::from([("PATH".to_string(), "/worktree/bin".to_string())]);
-    let rewritten = prepare_user_shell_exec_command_with_path_prepend(
+    let rewritten = prepare_user_shell_exec_command_with_path_update(
         &command,
         &session_shell,
         Some(&shell_snapshot),
         &HashMap::new(),
         &mut env,
-        |env, runtime_path_prepends| {
-            runtime_path_prepends.prepend(env, package_path_dir.as_path());
+        |env, runtime_path_entries| {
+            runtime_path_entries.append(env, package_path_dir.as_path());
         },
     );
     let output = Command::new(&rewritten[0])
@@ -57,6 +57,6 @@ fn user_shell_snapshot_preserves_package_path_prepend() {
     assert!(output.status.success(), "command failed: {output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        format!("{}:/snapshot/bin", package_path_dir.display())
+        format!("/snapshot/bin:{}", package_path_dir.display())
     );
 }

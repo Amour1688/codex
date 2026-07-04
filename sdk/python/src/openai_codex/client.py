@@ -131,7 +131,7 @@ def _installed_codex_path_dirs() -> tuple[Path, ...]:
     return (path_dir,) if path_dir is not None else ()
 
 
-def _prepend_path_dirs(env: dict[str, str], path_dirs: tuple[Path, ...]) -> None:
+def _append_path_dirs(env: dict[str, str], path_dirs: tuple[Path, ...]) -> None:
     if not path_dirs:
         return
 
@@ -147,7 +147,7 @@ def _prepend_path_dirs(env: dict[str, str], path_dirs: tuple[Path, ...]) -> None
     existing_entries = [
         entry for entry in existing_path.split(path_sep) if entry and entry not in path_dir_values
     ]
-    env[path_key] = path_sep.join([*path_dir_values, *existing_entries])
+    env[path_key] = path_sep.join([*existing_entries, *path_dir_values])
 
 
 def _path_env_key(env: dict[str, str]) -> str:
@@ -254,7 +254,7 @@ class CodexClient:
         env = os.environ.copy()
         if self.config.env:
             env.update(self.config.env)
-        _prepend_path_dirs(env, path_dirs)
+        _append_path_dirs(env, path_dirs)
 
         self._proc = subprocess.Popen(
             args,

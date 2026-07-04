@@ -175,7 +175,7 @@ export class CodexExec {
       env.CODEX_API_KEY = args.apiKey;
     }
     if (this.pathDirs.length > 0) {
-      prependPathDirs(env, this.pathDirs);
+      appendPathDirs(env, this.pathDirs);
     }
 
     const child = spawn(this.executablePath, commandArgs, {
@@ -438,7 +438,7 @@ function existingDirs(...dirs: string[]): string[] {
   return dirs.filter(isDirectory);
 }
 
-export function prependPathDirs(
+export function appendPathDirs(
   env: Record<string, string>,
   pathDirs: string[],
   platform: NodeJS.Platform = process.platform,
@@ -455,7 +455,7 @@ export function prependPathDirs(
   const existingEntries = (env[pathKey] ?? "")
     .split(path.delimiter)
     .filter((entry) => entry.length > 0 && !pathDirs.includes(entry));
-  env[pathKey] = [...pathDirs, ...existingEntries].join(path.delimiter);
+  env[pathKey] = [...existingEntries, ...pathDirs].join(path.delimiter);
 }
 
 function pathEnvKey(env: Record<string, string>, platform: NodeJS.Platform): string {

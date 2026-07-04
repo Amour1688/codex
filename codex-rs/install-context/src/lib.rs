@@ -28,7 +28,7 @@ pub struct CodexPackageLayout {
     pub bin_dir: AbsolutePathBuf,
     /// Directory containing managed helper binaries and data files, when present.
     pub resources_dir: Option<AbsolutePathBuf>,
-    /// Folder that should be prepended to the PATH, when present.
+    /// Folder that should be appended to the PATH, when present.
     pub path_dir: Option<AbsolutePathBuf>,
 }
 

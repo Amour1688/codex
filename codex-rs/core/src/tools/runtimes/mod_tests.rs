@@ -172,64 +172,64 @@ fn explicit_escalation_preserves_user_ca_env() {
 
 #[cfg(unix)]
 #[test]
-fn runtime_path_prepends_records_runtime_path_prepend() {
+fn runtime_path_entries_records_runtime_path_append() {
     let mut env = HashMap::from([("PATH".to_string(), "/usr/bin:/bin".to_string())]);
-    let mut runtime_path_prepends = RuntimePathPrepends::default();
+    let mut runtime_path_entries = RuntimePathEntries::default();
 
-    runtime_path_prepends.prepend(&mut env, PathBuf::from("/package/codex-path").as_path());
+    runtime_path_entries.append(&mut env, PathBuf::from("/package/codex-path").as_path());
 
     assert_eq!(
         env.get("PATH").map(String::as_str),
-        Some("/package/codex-path:/usr/bin:/bin"),
-        "runtime PATH prepend should update the live exec environment"
+        Some("/usr/bin:/bin:/package/codex-path"),
+        "runtime PATH append should update the live exec environment"
     );
     assert_eq!(
-        runtime_path_prepends.entries,
+        runtime_path_entries.append_entries,
         vec!["/package/codex-path"],
-        "runtime PATH prepend should be recorded for snapshot replay"
+        "runtime PATH append should be recorded for snapshot replay"
     );
 }
 
 #[cfg(unix)]
 #[test]
-fn runtime_path_prepends_drops_empty_path_entries() {
+fn runtime_path_entries_drops_empty_path_entries() {
     let mut env = HashMap::from([(
         "PATH".to_string(),
         ":/usr/bin:/package/codex-path::/bin:".to_string(),
     )]);
-    let mut runtime_path_prepends = RuntimePathPrepends::default();
+    let mut runtime_path_entries = RuntimePathEntries::default();
 
-    runtime_path_prepends.prepend(&mut env, PathBuf::from("/package/codex-path").as_path());
+    runtime_path_entries.append(&mut env, PathBuf::from("/package/codex-path").as_path());
 
     assert_eq!(
         env.get("PATH").map(String::as_str),
-        Some("/package/codex-path:/usr/bin:/bin"),
+        Some("/usr/bin:/bin:/package/codex-path"),
         "empty PATH entries should be dropped instead of preserving current-directory lookup"
     );
     assert_eq!(
-        runtime_path_prepends.entries,
+        runtime_path_entries.append_entries,
         vec!["/package/codex-path"],
-        "deduped runtime PATH prepend should still be recorded once"
+        "deduped runtime PATH append should still be recorded once"
     );
 }
 
 #[cfg(unix)]
 #[test]
-fn runtime_path_prepends_ignores_empty_path_entry() {
+fn runtime_path_entries_ignores_empty_path_entry() {
     let mut env = HashMap::from([("PATH".to_string(), "/usr/bin:/bin".to_string())]);
-    let mut runtime_path_prepends = RuntimePathPrepends::default();
+    let mut runtime_path_entries = RuntimePathEntries::default();
 
-    runtime_path_prepends.prepend(&mut env, PathBuf::new().as_path());
+    runtime_path_entries.append(&mut env, PathBuf::new().as_path());
 
     assert_eq!(
         env.get("PATH").map(String::as_str),
         Some("/usr/bin:/bin"),
-        "empty runtime PATH prepend should leave PATH unchanged"
+        "empty runtime PATH append should leave PATH unchanged"
     );
     assert_eq!(
-        runtime_path_prepends,
-        RuntimePathPrepends::default(),
-        "empty runtime PATH prepend should not be recorded for snapshot replay"
+        runtime_path_entries,
+        RuntimePathEntries::default(),
+        "empty runtime PATH append should not be recorded for snapshot replay"
     );
 }
 
@@ -255,20 +255,21 @@ fn prepend_zsh_fork_bin_to_path_ignores_empty_parent() {
 #[test]
 fn apply_zsh_fork_path_prepend_uses_shell_parent() {
     let mut env = HashMap::from([("PATH".to_string(), "/usr/bin:/bin".to_string())]);
-    let mut runtime_path_prepends = RuntimePathPrepends::default();
+    let mut runtime_path_entries = RuntimePathEntries::default();
 
     apply_zsh_fork_path_prepend(
         &mut env,
-        &mut runtime_path_prepends,
+        &mut runtime_path_entries,
         PathBuf::from("/package/codex-resources/zsh/bin/zsh").as_path(),
     );
 
     let expected = "/package/codex-resources/zsh/bin:/usr/bin:/bin";
     assert_eq!(env.get("PATH").map(String::as_str), Some(expected));
     assert_eq!(
-        runtime_path_prepends,
-        RuntimePathPrepends {
-            entries: vec!["/package/codex-resources/zsh/bin".to_string()]
+        runtime_path_entries,
+        RuntimePathEntries {
+            prepend_entries: vec!["/package/codex-resources/zsh/bin".to_string()],
+            append_entries: Vec::new(),
         }
     );
 }
@@ -281,11 +282,11 @@ fn apply_zsh_fork_path_prepend_moves_existing_shell_parent_to_front() {
         "/usr/bin:/package/codex-resources/zsh/bin:/bin:/package/codex-resources/zsh/bin"
             .to_string(),
     )]);
-    let mut runtime_path_prepends = RuntimePathPrepends::default();
+    let mut runtime_path_entries = RuntimePathEntries::default();
 
     apply_zsh_fork_path_prepend(
         &mut env,
-        &mut runtime_path_prepends,
+        &mut runtime_path_entries,
         PathBuf::from("/package/codex-resources/zsh/bin/zsh").as_path(),
     );
 
@@ -294,9 +295,10 @@ fn apply_zsh_fork_path_prepend_moves_existing_shell_parent_to_front() {
         Some("/package/codex-resources/zsh/bin:/usr/bin:/bin")
     );
     assert_eq!(
-        runtime_path_prepends,
-        RuntimePathPrepends {
-            entries: vec!["/package/codex-resources/zsh/bin".to_string()]
+        runtime_path_entries,
+        RuntimePathEntries {
+            prepend_entries: vec!["/package/codex-resources/zsh/bin".to_string()],
+            append_entries: Vec::new(),
         }
     );
 }
@@ -339,7 +341,7 @@ fn maybe_wrap_shell_lc_with_snapshot_bootstraps_in_user_shell() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
 
     assert_eq!(rewritten[0], "/bin/zsh");
@@ -367,7 +369,7 @@ fn maybe_wrap_shell_lc_with_snapshot_escapes_single_quotes() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
 
     assert!(rewritten[2].contains(r#"exec '/bin/bash' -c 'echo '"'"'hello'"'"''"#));
@@ -392,7 +394,7 @@ fn maybe_wrap_shell_lc_with_snapshot_uses_bash_bootstrap_shell() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
 
     assert_eq!(rewritten[0], "/bin/bash");
@@ -420,7 +422,7 @@ fn maybe_wrap_shell_lc_with_snapshot_uses_sh_bootstrap_shell() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
 
     assert_eq!(rewritten[0], "/bin/sh");
@@ -450,7 +452,7 @@ fn maybe_wrap_shell_lc_with_snapshot_preserves_trailing_args() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
 
     assert!(
@@ -483,7 +485,7 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_explicit_override_precedence() {
         Some(&shell_snapshot),
         &explicit_env_overrides,
         &HashMap::from([("TEST_ENV_SNAPSHOT".to_string(), "worktree".to_string())]),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -520,7 +522,7 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_codex_thread_id_from_env() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::from([("CODEX_THREAD_ID".to_string(), "nested-thread".to_string())]),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -559,7 +561,7 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_proxy_env_from_process_env() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -613,7 +615,7 @@ fn maybe_wrap_shell_lc_with_snapshot_refreshes_codex_proxy_git_ssh_command() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -655,7 +657,7 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_custom_git_ssh_command() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -698,7 +700,7 @@ fn maybe_wrap_shell_lc_with_snapshot_clears_stale_codex_git_ssh_command_without_
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -732,7 +734,7 @@ fn maybe_wrap_shell_lc_with_snapshot_keeps_user_proxy_env_when_proxy_inactive() 
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let mut command = Command::new(&rewritten[0]);
     command.args(&rewritten[1..]);
@@ -782,7 +784,7 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_live_env_when_snapshot_proxy_activ
             "HTTP_PROXY".to_string(),
             "http://user.proxy:8080".to_string(),
         )]),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -821,7 +823,7 @@ fn maybe_wrap_shell_lc_with_snapshot_keeps_snapshot_path_without_override() {
         Some(&shell_snapshot),
         &HashMap::new(),
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -855,7 +857,7 @@ fn maybe_wrap_shell_lc_with_snapshot_applies_explicit_path_override() {
         Some(&shell_snapshot),
         &explicit_env_overrides,
         &HashMap::from([("PATH".to_string(), "/worktree/bin".to_string())]),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -869,36 +871,36 @@ fn maybe_wrap_shell_lc_with_snapshot_applies_explicit_path_override() {
 
 #[cfg(unix)]
 #[test]
-fn maybe_wrap_shell_lc_with_snapshot_preserves_package_path_prepend() -> anyhow::Result<()> {
+fn maybe_wrap_shell_lc_with_snapshot_preserves_package_path_append() -> anyhow::Result<()> {
     let (stdout, package_path_dir) =
-        run_snapshot_path_probe_with_runtime_path_prepend(HashMap::new())?;
+        run_snapshot_path_probe_with_runtime_path_append(HashMap::new())?;
 
     assert_eq!(
         stdout,
-        format!("{}:/snapshot/bin", package_path_dir.display()),
-        "package path prepend should replay ahead of snapshot PATH"
+        format!("/snapshot/bin:{}", package_path_dir.display()),
+        "package path append should replay after snapshot PATH"
     );
     Ok(())
 }
 
 #[cfg(unix)]
 #[test]
-fn maybe_wrap_shell_lc_with_snapshot_applies_runtime_path_prepend_after_explicit_path_override()
+fn maybe_wrap_shell_lc_with_snapshot_applies_runtime_path_append_after_explicit_path_override()
 -> anyhow::Result<()> {
-    let (stdout, package_path_dir) = run_snapshot_path_probe_with_runtime_path_prepend(
+    let (stdout, package_path_dir) = run_snapshot_path_probe_with_runtime_path_append(
         HashMap::from([("PATH".to_string(), "/worktree/bin".to_string())]),
     )?;
 
     assert_eq!(
         stdout,
-        format!("{}:/worktree/bin", package_path_dir.display()),
-        "explicit PATH override should suppress snapshot PATH while preserving runtime prepend"
+        format!("/worktree/bin:{}", package_path_dir.display()),
+        "explicit PATH override should suppress snapshot PATH while preserving runtime append"
     );
     Ok(())
 }
 
 #[cfg(unix)]
-fn run_snapshot_path_probe_with_runtime_path_prepend(
+fn run_snapshot_path_probe_with_runtime_path_append(
     explicit_env_overrides: HashMap<String, String>,
 ) -> anyhow::Result<(String, PathBuf)> {
     let dir = tempdir()?;
@@ -916,15 +918,15 @@ fn run_snapshot_path_probe_with_runtime_path_prepend(
     ];
     let package_path_dir = dir.path().join("codex-path");
     let mut env = HashMap::from([("PATH".to_string(), "/worktree/bin".to_string())]);
-    let mut runtime_path_prepends = RuntimePathPrepends::default();
-    runtime_path_prepends.prepend(&mut env, package_path_dir.as_path());
+    let mut runtime_path_entries = RuntimePathEntries::default();
+    runtime_path_entries.append(&mut env, package_path_dir.as_path());
     let rewritten = maybe_wrap_shell_lc_with_snapshot(
         &command,
         &session_shell,
         Some(&shell_snapshot),
         &explicit_env_overrides,
         &env,
-        &runtime_path_prepends,
+        &runtime_path_entries,
     );
     let path = env
         .get("PATH")
@@ -967,15 +969,15 @@ fn maybe_wrap_shell_lc_with_snapshot_preserves_zsh_fork_path_prepend() {
     let zsh_bin_dir = zsh_path.parent().expect("zsh path should have parent");
     let mut env = HashMap::from([("PATH".to_string(), "/worktree/bin".to_string())]);
     let explicit_env_overrides = HashMap::new();
-    let mut runtime_path_prepends = RuntimePathPrepends::default();
-    apply_zsh_fork_path_prepend(&mut env, &mut runtime_path_prepends, zsh_path.as_path());
+    let mut runtime_path_entries = RuntimePathEntries::default();
+    apply_zsh_fork_path_prepend(&mut env, &mut runtime_path_entries, zsh_path.as_path());
     let rewritten = maybe_wrap_shell_lc_with_snapshot(
         &command,
         &session_shell,
         Some(&shell_snapshot),
         &explicit_env_overrides,
         &env,
-        &runtime_path_prepends,
+        &runtime_path_entries,
     );
     let output = Command::new(&rewritten[0])
         .args(&rewritten[1..])
@@ -1020,7 +1022,7 @@ fn maybe_wrap_shell_lc_with_snapshot_does_not_embed_override_values_in_argv() {
             "OPENAI_API_KEY".to_string(),
             "super-secret-value".to_string(),
         )]),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
 
     assert!(!rewritten[2].contains("super-secret-value"));
@@ -1062,7 +1064,7 @@ fn maybe_wrap_shell_lc_with_snapshot_preserves_unset_override_variables() {
         Some(&shell_snapshot),
         &explicit_env_overrides,
         &HashMap::new(),
-        &RuntimePathPrepends::default(),
+        &RuntimePathEntries::default(),
     );
 
     let output = Command::new(&rewritten[0])
